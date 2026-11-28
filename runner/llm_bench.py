@@ -17,7 +17,8 @@ Overriding --attempts, --max-tokens or a timeout marks the run `standard: false`
 Per task and attempt it saves, under <out>/<task>/attempt<N>/:
   prompt.md, response.txt, reasoning.txt, candidate/<editable path>, result.json
 plus <out>/run_config.json and <out>/summary.json (metrics). Re-running with the same --out RESUMES: attempts already
-completed are skipped (llm_error attempts are retried). Outputs go to results/ (git-ignored).
+completed are skipped (llm_error attempts are retried). A resumed run is standard / clean only if every start was,
+and it cannot be resumed from another commit of the benchmark or of the task set. Outputs go to results/ (git-ignored).
 
 Evaluation is of the FINAL answer only (the reasoning is saved but never scored). Statuses added by this script:
   llm_error  server unreachable / stalled / bad reply: infrastructure, not scorable, retried on resume
@@ -32,6 +33,7 @@ import collections
 import http.client
 import json
 import os
+import re
 import socket
 import statistics
 import subprocess
@@ -264,8 +266,8 @@ def load_profiles(path: Path = PROFILES_PATH) -> dict:
 
 
 def git_info() -> dict:
-    def git(*a):
-        return subprocess.run(["git", *a], cwd=REPO, capture_output=True, text=True, timeout=30).stdout.strip()
+    def git(*a):  # fails outside a checkout (e.g. a ZIP download): the state is then unknown, never "clean"
+        return subprocess.run(["git", *a], cwd=REPO, capture_output=True, text=True, timeout=30, check=True).stdout.strip()
     try:
         return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
     except Exception:  # noqa: BLE001
@@ -444,6 +446,34 @@ def comparable(a: dict, b: dict) -> bool:
     return all(a.get(k) == b.get(k) for k in keys)
 
 
+def changed_commit(old: dict, new: dict) -> str | None:
+    """What was committed to between two starts of a run ("benchmark" or "suite"), if anything."""
+    for key in ("benchmark", "suite"):
+        a, b = (old.get(key) or {}).get("commit"), (new.get(key) or {}).get("commit")
+        if a != b and old.get(key):
+            return key
+    return None
+
+
+def resume_config(old: dict, new: dict) -> dict:
+    """run_config of a resumed run. Attempts made by earlier starts are kept, so the run is standard only if every
+    start was, and clean only if every start was (unknown if any was unknown)."""
+    merged = {**new, "started": old.get("started", new["started"]), "resumed": True,
+              "standard": old.get("standard") is True and new["standard"]}
+    for key in ("benchmark", "suite"):
+        if old.get(key) and new.get(key):
+            states = (old[key].get("dirty"), new[key].get("dirty"))
+            dirty = True if True in states else None if None in states else False
+            merged[key] = {**new[key], "dirty": dirty}
+    return merged
+
+
+def default_out(model: str, stamp: str) -> Path:
+    """results/<model>-<timestamp>; characters that are not safe in a folder name (`/`, `:`...) become `_`."""
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", model).strip("._") or "model"
+    return REPO / "results" / f"{name}-{stamp}"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--endpoint", default=os.environ.get("DNB_LLM_ENDPOINT"))
@@ -503,7 +533,7 @@ def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
     params = prof["profiles"][name]
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = Path(args.out) if args.out else REPO / "results" / f"{args.model.replace('/', '_')}-{stamp}"
+    out = Path(args.out) if args.out else default_out(args.model, stamp)
     run_config = {"model": args.model, "label": args.label, "endpoint": args.endpoint, "profile": name,
                   "profile_version": prof["version"], "profile_detected": detection, "params": params,
                   "sampling": "profile" if params else "server defaults",
@@ -519,7 +549,15 @@ def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
             print("refusing to resume: run_config differs from the existing one in this folder "
                   "(model, label, profile, parameters, task set version). Use a new --out.", file=sys.stderr)
             return 2
-        run_config = {**run_config, "started": old.get("started", stamp), "resumed": True}
+        changed = changed_commit(old, run_config)
+        if changed:
+            print(f"refusing to resume: the {changed} commit changed since the run started "
+                  f"(it was {str(old[changed].get('commit'))[:7]}). Check out that commit, or use a new --out.",
+                  file=sys.stderr)
+            return 2
+        run_config = resume_config(old, run_config)
+        if standard and not run_config["standard"]:
+            print("note: an earlier start of this run was not standard, so the run stays non-standard")
     out.mkdir(parents=True, exist_ok=True)
     cfg_file.write_text(json.dumps(run_config, indent=2), encoding="utf-8")
 
@@ -533,7 +571,7 @@ def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
         print("note: time ratios compare with the reference solution as measured on the maintainer's machine. To "
               f"measure it on this one: python runner/run_task.py validate <path to {pack.path.name}> --update-perf")
     print(f"model {args.model} {args.label}  profile {name} v{prof['version']}  sampling: {params or 'server defaults'}  "
-          f"attempts {attempts}  max_tokens {max_tokens}  standard={standard}")
+          f"attempts {attempts}  max_tokens {max_tokens}  standard={run_config['standard']}")
     results: list[dict] = []
     for task in selected:
         tcfg = json.loads((task / "task.json").read_text(encoding="utf-8"))

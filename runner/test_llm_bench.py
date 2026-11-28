@@ -303,6 +303,7 @@ def test_main_autodetect_resume_and_refusal():
             assert len(calls) == 3
             sm = json.loads((Path(out) / "summary.json").read_text(encoding="utf-8"))
             assert sm["metrics"]["pass_at_1"] == 1.0 and sm["run_config"]["attempts"] == 3
+            assert sm["run_config"]["standard"] is False and sm["run_config"]["resumed"] is True  # first start was not
             assert sm["run_config"]["sampling"] == "server defaults"
             assert sm["run_config"]["server_model"]["quantization"] == "Q8_0"
             assert [b["seed"] for b in s.requests if b.get("stream")][-3:] == [1, 2, 3]
@@ -402,6 +403,59 @@ def test_resume_of_a_run_without_suite():
     a = {"model": "m", "suite": None}
     b = {"model": "m", "suite": {"name": "n", "version": 1}}
     assert lb.comparable(a, b) and lb.comparable({"model": "m"}, b)
+
+
+def test_resume_keeps_the_worst_state_of_all_starts():
+    def cfg(standard=True, dirty=False, commit="a" * 40, started="s1"):
+        return {"started": started, "standard": standard, "benchmark": {"commit": commit, "dirty": dirty},
+                "suite": {"name": "n", "version": 1, "commit": commit, "dirty": dirty}}
+    ok = lb.resume_config(cfg(), cfg(started="s2"))
+    assert ok["standard"] is True and ok["benchmark"]["dirty"] is False and ok["suite"]["dirty"] is False
+    assert ok["started"] == "s1" and ok["resumed"] is True
+    for old, new in ((cfg(standard=False), cfg()), (cfg(), cfg(standard=False))):
+        assert lb.resume_config(old, new)["standard"] is False
+    for a, b, expected in ((True, False, True), (False, True, True), (None, False, None), (False, None, None),
+                           (None, True, True)):
+        merged = lb.resume_config(cfg(dirty=a), cfg(dirty=b))
+        assert merged["benchmark"]["dirty"] is expected and merged["suite"]["dirty"] is expected, (a, b)
+    assert lb.changed_commit(cfg(), cfg()) is None
+    assert lb.changed_commit(cfg(), cfg(commit="b" * 40)) == "benchmark"
+    other_suite = cfg()
+    other_suite["suite"]["commit"] = "c" * 40
+    assert lb.changed_commit(cfg(), other_suite) == "suite"
+    assert lb.changed_commit({"model": "m"}, cfg()) is None  # nothing recorded: nothing to compare
+
+
+def test_resume_refuses_another_commit():
+    s = Fake()
+    orig, orig_git = lb.run_task.evaluate, lb.git_info
+    lb.run_task.evaluate = fake_eval_factory([])
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = ["--endpoint", s.url, "--model", "m", "--tasks", "e01", "--out", str(Path(tmp) / "run")]
+            lb.git_info = lambda: {"commit": "a" * 40, "dirty": False}
+            assert lb.main(base) == 0
+            lb.git_info = lambda: {"commit": "b" * 40, "dirty": False}
+            assert lb.main(base) == 2
+    finally:
+        lb.run_task.evaluate, lb.git_info = orig, orig_git
+
+
+def test_default_output_folder_name():
+    for model, name in (("qwen/qwen3.6-35b-a3b", "qwen_qwen3.6-35b-a3b"), ("qwen3:8b", "qwen3_8b"),
+                        ('a<b>c|d?e*f"g', "a_b_c_d_e_f_g"), ("..", "model")):
+        out = lb.default_out(model, "stamp")
+        assert out.name == f"{name}-stamp" and out.parent == lb.REPO / "results", model
+
+
+def test_git_state_outside_a_checkout_is_unknown():
+    orig = lb.REPO
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            lb.REPO = Path(tmp)
+            assert lb.git_info() == {"commit": "unknown", "dirty": None}
+    finally:
+        lb.REPO = orig
 
 
 def test_summarize():

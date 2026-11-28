@@ -123,6 +123,15 @@ def test_committed_pages_are_up_to_date():
     assert lbd.build(True) == 0
 
 
+def test_add_needs_an_explicit_track():
+    try:
+        lbd.main(["add", "no-such-folder", "--id", "x"])
+    except SystemExit as e:
+        assert e.code == 2
+    else:
+        raise AssertionError("--track must be required")
+
+
 def main() -> int:
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

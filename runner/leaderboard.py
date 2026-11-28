@@ -1,10 +1,11 @@
 """DotNetBench leaderboard: one small data file per run in leaderboard/runs/, tables generated from them.
 
 usage:
-  python runner/leaderboard.py add <results folder> --id ID [--hardware TEXT] [--note TEXT]
-                                   [--track official|community] [--replace]
+  python runner/leaderboard.py add <results folder> --id ID --track official|community
+                                   [--hardware TEXT] [--note TEXT] [--replace]
   python runner/leaderboard.py build [--check]
 
+--track official is for runs made and checked by the maintainer; anyone else uses community (shown as not verified).
 `add` accepts only complete, standard runs of a known task set made from a clean checkout, and copies an explicit list
 of fields: no model answers, no code, no logs, no server address, no local paths. `--hardware` and `--note` are
 published as written.
@@ -133,7 +134,7 @@ def add(args) -> int:
         raise Refused(f"{out.name} already exists (use --replace)")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8", newline="\n")
-    print(f"added {out.relative_to(REPO) if out.is_relative_to(REPO) else out}: "
+    print(f"added {out.relative_to(REPO) if out.is_relative_to(REPO) else out} ({entry['track']} track): "
           f"{entry['attempts_passed']}/{entry['attempts_total']} attempts passed. Now run: build")
     return 0
 
@@ -305,7 +306,8 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--id", required=True, help="name of the data file, e.g. model-quant-v1")
     a.add_argument("--hardware", default="")
     a.add_argument("--note", default="")
-    a.add_argument("--track", choices=TRACKS, default="official")
+    a.add_argument("--track", choices=TRACKS, required=True,
+                   help="official: run and checked by the maintainer; community: anyone else, shown as not verified")
     a.add_argument("--replace", action="store_true")
     b = sub.add_parser("build", help="regenerate the leaderboard pages")
     b.add_argument("--check", action="store_true", help="do not write: fail if the pages are out of date")
