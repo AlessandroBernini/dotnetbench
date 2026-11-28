@@ -148,8 +148,8 @@ INTRO = (
     "Speed depends on the machine. Performance ratios compare the model's program with the reference solution "
     "(1.00 = same, higher = slower or more memory) and are measured only on passing attempts.",
 )
-TRACK_NOTES = {"official": "Run and checked by the maintainer. The official task set is private, so others cannot "
-                           "reproduce these results.",
+TRACK_NOTES = {"official": "Run and checked by the maintainer. The official tasks are published scrambled: that keeps "
+                           "them away from crawlers and casual reading, but anyone who wants to can read them.",
                "community": "Declared by whoever ran them: NOT verified."}
 
 

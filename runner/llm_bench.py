@@ -4,8 +4,9 @@ usage:
   python runner/llm_bench.py --endpoint http://HOST:PORT/v1 --model MODEL [--label Q8] [--profile auto|reasoning|plain]
                              [--tasks e01 e02 ...] [--tasks-dir DIR] [--hardware TEXT] [--out DIR]
 
-Tasks are read from `tasks/` unless --tasks-dir (or DNB_TASKS_DIR) points elsewhere. The folder's suite.json names the
-task set and its version; both are recorded in run_config.json and runs of different versions are never resumed together.
+Tasks are read from `tasks/` unless --tasks-dir (or DNB_TASKS_DIR) points elsewhere: another folder, or a task pack
+(.dnbpack file, see taskpack.py). The set's suite.json names the task set and its version; both are recorded in
+run_config.json and runs of different versions are never resumed together.
 
 Run rules (attempts, token budget, timeouts, loop detector, system prompt) come from bench_profiles.json (versioned).
 Sampling parameters are NOT sent: the inference server decides, so a model is measured as it is really used.
@@ -47,6 +48,7 @@ TASKS_DIR = REPO / "tasks"
 sys.path.insert(0, str(RUNNER_DIR))
 
 import run_task  # noqa: E402
+import taskpack  # noqa: E402
 from prompting import build_prompt, extract_code  # noqa: E402
 
 SAMPLING_PARAMS = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty")  # sent only if the profile sets them
@@ -281,7 +283,8 @@ def all_task_dirs(root: Path) -> list[Path]:
 
 def suite_info(root: Path) -> dict | None:
     """Name and version of the task set (<tasks dir>/suite.json) with the number of tasks and the git state of that
-    folder, which may live in another repository. None without suite.json. The folder's path is not recorded."""
+    folder (or of the pack file it comes from), which may live in another repository. None without suite.json.
+    No path is recorded."""
     f = root / "suite.json"
     if not f.exists():
         return None
@@ -291,11 +294,14 @@ def suite_info(root: Path) -> dict | None:
     except (ValueError, KeyError, TypeError) as e:
         sys.exit(f"bad {f}: it needs \"name\" and \"version\" ({e})")
 
+    pack = run_task.pack_of(root)
+    where, what = (pack.path.parent, pack.path.name) if pack else (root, ".")
+
     def git(*a):
-        p = subprocess.run(["git", *a], cwd=root, capture_output=True, text=True, timeout=30)
+        p = subprocess.run(["git", *a], cwd=where, capture_output=True, text=True, timeout=30)
         return p.stdout.strip() if p.returncode == 0 else None
     try:
-        commit, status = git("rev-parse", "HEAD"), git("status", "--porcelain", "--", ".")
+        commit, status = git("rev-parse", "HEAD"), git("status", "--porcelain", "--", what)
     except Exception:  # noqa: BLE001
         commit, status = None, None
     return {"name": name, "version": version, "task_count": len(all_task_dirs(root)), "commit": commit,
@@ -375,7 +381,8 @@ def run_attempt(task: Path, cfg: dict, ctx: dict, out: Path, n: int) -> dict:
         for rel, code in files.items():
             (cand / rel).parent.mkdir(parents=True, exist_ok=True)
             (cand / rel).write_text(code, encoding="utf-8")
-        res = run_task.with_ratios(run_task.evaluate(task, cfg, cand), task)
+        with run_task.full_task(task) as full:
+            res = run_task.with_ratios(run_task.evaluate(full, cfg, cand), full)
         res.update({**base, "llm": meta})
     (adir / "result.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
     return res
@@ -444,7 +451,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--label", default="", help="free text, e.g. the quantization (Q8): the server does not expose it")
     ap.add_argument("--profile", choices=("auto", "reasoning", "plain"), default="auto")
     ap.add_argument("--tasks", nargs="*")
-    ap.add_argument("--tasks-dir", default=os.environ.get("DNB_TASKS_DIR"), help="folder of the task set (default: tasks/)")
+    ap.add_argument("--tasks-dir", default=os.environ.get("DNB_TASKS_DIR"),
+                    help="task set: a folder or a .dnbpack file (default: tasks/)")
     ap.add_argument("--hardware", default="", help="free text describing the machine that serves the model")
     ap.add_argument("--out")
     ap.add_argument("--profiles", help="alternative profiles file (non-standard run)")
@@ -459,7 +467,15 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 
-    tasks_dir = Path(args.tasks_dir).resolve() if args.tasks_dir else TASKS_DIR
+    source = Path(args.tasks_dir).resolve() if args.tasks_dir else TASKS_DIR
+    try:
+        with run_task.task_set(source) as tasks_dir:
+            return run_benchmark(args, tasks_dir)
+    except taskpack.PackError as e:
+        sys.exit(f"error: {e}")
+
+
+def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
     selected = task_dirs(args.tasks, tasks_dir)  # before talking to the server: fail fast on a wrong folder or task
     suite = suite_info(tasks_dir)
 
@@ -511,6 +527,11 @@ def main(argv: list[str] | None = None) -> int:
            "max_tokens": max_tokens, "system_prompt": prof["system_prompt"], "loop": prof["loop_detector"],
            "stream_cfg": {"first_token": tmo["first_token"], "idle": tmo["idle"], "total": tmo["total"],
                           "loop": prof["loop_detector"]}}
+    pack = run_task.pack_of(tasks_dir)
+    if pack and any(json.loads((t / "task.json").read_text(encoding="utf-8")).get("perf")
+                    and not run_task.local_reference_perf(pack, t.name).exists() for t in selected):
+        print("note: time ratios compare with the reference solution as measured on the maintainer's machine. To "
+              f"measure it on this one: python runner/run_task.py validate <path to {pack.path.name}> --update-perf")
     print(f"model {args.model} {args.label}  profile {name} v{prof['version']}  sampling: {params or 'server defaults'}  "
           f"attempts {attempts}  max_tokens {max_tokens}  standard={standard}")
     results: list[dict] = []

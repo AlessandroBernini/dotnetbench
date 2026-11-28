@@ -5,6 +5,9 @@ usage:
   python runner/run_task.py run <task_dir> <candidate>
   python runner/run_task.py prompt <task_dir>      (full prompt given to the model)
 
+<task_dir> may be a task inside a pack, as <file>.dnbpack/<id>; `validate <file>.dnbpack` checks all its tasks.
+For a packed task, reference perf numbers measured here (--update-perf) are kept in .local/, not in the pack.
+
 options: --keep (or DNB_KEEP=1) keeps the work dir; DNB_WORK_DIR overrides %TEMP%/dnbw (subprocess temp: its tmp/);
   validate --update-perf rewrites reference_perf.json (otherwise only written when it is missing)
 
@@ -23,6 +26,7 @@ the reference's perf numbers are stored in reference_perf.json (used for ratios)
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -38,6 +42,12 @@ import uuid
 from pathlib import Path
 
 RUNNER_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(RUNNER_DIR))
+
+import taskpack  # noqa: E402
+
+# reference perf numbers measured on this machine for the tasks of a pack (git-ignored)
+LOCAL_PERF_DIR = RUNNER_DIR.parent / ".local" / "reference_perf"
 # Default work root is OUTSIDE the repo (short path under the user temp dir), so MSBuild/NuGet files of the
 # repo or its parents do not apply to candidate builds. Cleaned per run; DNB_WORK_DIR overrides.
 WORK_ROOT = Path(os.environ.get("DNB_WORK_DIR") or Path(tempfile.gettempdir()) / "dnbw")
@@ -327,6 +337,59 @@ def evaluate(task: Path, cfg: dict, candidate: Path | None) -> dict:
                     remove_tree(d)
 
 
+# ---------------------------------------------------------------- task packs
+_PACK_VIEWS: dict[Path, taskpack.Pack] = {}  # temporary tasks folder -> the pack it was made from
+
+
+def pack_of(tasks_dir: Path) -> taskpack.Pack | None:
+    return _PACK_VIEWS.get(tasks_dir.resolve())
+
+
+def local_reference_perf(pack: taskpack.Pack, task: str) -> Path:
+    return LOCAL_PERF_DIR / f"{pack.suite['name']}-v{pack.suite['version']}" / f"{task}.json"
+
+
+@contextlib.contextmanager
+def task_set(source: Path):
+    """A tasks folder as it is. For a pack: a temporary folder holding only what the prompts are made of (suite.json,
+    task.json, prompt.md, skeleton/); tests and reference solutions stay in memory, see full_task()."""
+    if not taskpack.is_pack(source):
+        yield source
+        return
+    pack = taskpack.Pack(source)
+    WORK_ROOT.mkdir(parents=True, exist_ok=True)
+    view = Path(tempfile.mkdtemp(prefix="dnbv_", dir=WORK_ROOT)).resolve()
+    try:
+        pack.extract_prompt_parts(view)
+        _PACK_VIEWS[view] = pack
+        yield view
+    finally:
+        _PACK_VIEWS.pop(view, None)
+        remove_tree(view)
+
+
+@contextlib.contextmanager
+def full_task(task: Path, *, reference: bool = False):
+    """The task folder to evaluate. For a packed task: extracted with its tests (and the reference solution only if
+    asked) to a temporary folder that exists only while it is evaluated."""
+    pack = pack_of(task.parent)
+    if pack is None:
+        yield task
+        return
+    full = Path(tempfile.mkdtemp(prefix="dnb_", dir=WORK_ROOT))
+    try:
+        pack.extract_task(full, task.name, reference=reference)
+        local = local_reference_perf(pack, task.name)
+        if local.exists():
+            shutil.copyfile(local, full / "reference_perf.json")
+        yield full
+    finally:
+        if KEEP:
+            (full / KEEP_MARKER).write_text("kept by --keep / DNB_KEEP=1; never swept", encoding="utf-8")
+        else:
+            remove_tree(full)
+
+
 def with_ratios(res: dict, task: Path) -> dict:
     ref_path = task / "reference_perf.json"
     perf = res.get("perf")
@@ -345,31 +408,52 @@ def main() -> int:
     update_perf = "--update-perf" in sys.argv
     if update_perf:
         sys.argv.remove("--update-perf")
-    mode, task = sys.argv[1], Path(sys.argv[2]).resolve()
+    mode, target = sys.argv[1], Path(sys.argv[2]).resolve()
+    source, selector = taskpack.split(target)
+    if source is None:
+        return run_mode(mode, target, update_perf)
+    try:
+        with task_set(source) as view:
+            pack = pack_of(view)
+            if selector:
+                names = [pack.find(selector)]
+            elif mode == "validate":
+                names = pack.task_names()
+            else:
+                sys.exit(f"name the task: {sys.argv[2]}/<id>")
+            return max([run_mode(mode, view / name, update_perf) for name in names])
+    except taskpack.PackError as e:
+        sys.exit(f"error: {e}")
+
+
+def run_mode(mode: str, task: Path, update_perf: bool) -> int:
     cfg = json.loads((task / "task.json").read_text(encoding="utf-8"))
     if mode == "prompt":
-        sys.path.insert(0, str(RUNNER_DIR))
         from prompting import build_prompt
         sys.stdout.reconfigure(encoding="utf-8")
         print(build_prompt(task))
         return 0
     if mode == "validate":
-        skel = evaluate(task, cfg, None)
-        ref_dir = task / "reference"
-        ref = evaluate(task, cfg, ref_dir)
-        ok = skel["status"] in ("fail", "compile_error") and ref["status"] == "pass"
-        if ok and cfg.get("perf"):
-            ok = ref["perf"].get("status") == "ok"
-            ref_path = task / "reference_perf.json"
-            if ok and (update_perf or not ref_path.exists()):
-                ref_path.write_text(json.dumps(ref["perf"], indent=2), encoding="utf-8")
-                print(f"wrote {ref_path.name}")
+        pack = pack_of(task.parent)
+        with full_task(task, reference=True) as full:
+            skel = evaluate(full, cfg, None)
+            ref = evaluate(full, cfg, full / "reference")
+            ok = skel["status"] in ("fail", "compile_error") and ref["status"] == "pass"
+            if ok and cfg.get("perf"):
+                ok = ref["perf"].get("status") == "ok"
+                if ok and (update_perf or not (full / "reference_perf.json").exists()):
+                    ref_path = local_reference_perf(pack, task.name) if pack else full / "reference_perf.json"
+                    ref_path.parent.mkdir(parents=True, exist_ok=True)
+                    ref_path.write_text(json.dumps(ref["perf"], indent=2), encoding="utf-8")
+                    print(f"wrote {ref_path if pack else ref_path.name}")
         brief = lambda r: {k: v for k, v in r.items() if k != "log"}
-        print(json.dumps({"skeleton": brief(skel), "reference": brief(ref), "valid": ok}, indent=2))
+        print(json.dumps({"task": task.name, "skeleton": brief(skel), "reference": brief(ref), "valid": ok}, indent=2),
+              flush=True)
         if not ok:
             print((ref.get("log") or skel.get("log") or "")[-1500:])
         return 0 if ok else 1
-    res = with_ratios(evaluate(task, cfg, Path(sys.argv[3]).resolve()), task)
+    with full_task(task) as full:
+        res = with_ratios(evaluate(full, cfg, Path(sys.argv[3]).resolve()), full)
     print(json.dumps(res, indent=2))
     return 0
 

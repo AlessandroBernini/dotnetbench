@@ -348,6 +348,43 @@ def test_external_tasks_dir_and_suite():
         lb.run_task.evaluate = orig
 
 
+def test_task_pack_run():
+    s = Fake()
+    seen = []
+
+    def fake_eval(task, cfg, cand):  # what exists on disk while a packed task is evaluated
+        seen.append((task, (task / "tests").is_dir(), (task / "reference").exists()))
+        return {"status": "pass", "overall_status": "pass", "scorable": True, "passed": 1, "total": 1}
+    orig, orig_root = lb.run_task.evaluate, lb.run_task.WORK_ROOT
+    lb.run_task.evaluate = fake_eval
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            lb.run_task.WORK_ROOT = Path(tmp) / "work"
+            pack = Path(tmp) / "examples.dnbpack"
+            pack.write_bytes(lb.taskpack.build_bytes(TASK.parent))
+            out = str(Path(tmp) / "run")
+            base = ["--endpoint", s.url, "--model", "m", "--tasks-dir", str(pack), "--tasks", "e01", "--out", out]
+            assert lb.main(base) == 0
+            assert len(seen) == 3 and all(tests and not ref for _, tests, ref in seen)
+            assert not any(full.exists() for full, *_ in seen)  # removed after each evaluation
+            assert not list(lb.run_task.WORK_ROOT.glob("dnb*_*"))  # nothing left behind
+            sm = json.loads((Path(out) / "summary.json").read_text(encoding="utf-8"))
+            suite = sm["run_config"]["suite"]
+            assert (suite["name"], suite["task_count"]) == ("dotnetbench-examples", 2)
+            assert list(sm["metrics"]["tasks"]) == [TASK.name]
+            prompt = (Path(out) / TASK.name / "attempt1" / "prompt.md").read_text(encoding="utf-8")
+            assert prompt == lb.build_prompt(TASK)  # the model gets the same text as from the folder
+            pack.write_bytes(b"not a pack")
+            try:
+                lb.main(base)
+            except SystemExit as e:
+                assert "pack" in str(e.code)
+            else:
+                raise AssertionError("expected an exit")
+    finally:
+        lb.run_task.evaluate, lb.run_task.WORK_ROOT = orig, orig_root
+
+
 def test_bad_tasks_dir_fails_before_the_server_is_used():
     s = Fake()
     with tempfile.TemporaryDirectory() as tmp:

@@ -9,7 +9,7 @@
 
 ## Official: dotnetbench-official v1, rules v2
 
-Run and checked by the maintainer. The official task set is private, so others cannot reproduce these results.
+Run and checked by the maintainer. The official tasks are published scrambled: that keeps them away from crawlers and casual reading, but anyone who wants to can read them.
 
 ### Ranking
 

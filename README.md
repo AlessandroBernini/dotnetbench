@@ -14,15 +14,30 @@ Status: prototype. **Results: [leaderboard](leaderboard/LEADERBOARD.md).**
 
 ## Official and example tasks
 
-- The **official task set** (10 tasks) is private, so that its tests and reference solutions do not end up in what
-  models learn from. The official leaderboard is run by the maintainer, and **others cannot reproduce it**.
-- This repository ships **2 example tasks** in [`tasks/`](tasks/), written to try the runner and to copy when you write
+- The **official task set** (10 tasks, the one of the leaderboard) is in
+  [`official/dotnetbench-official-v1.dnbpack`](official/): one scrambled file that anyone can run.
+- **2 example tasks** are in clear text in [`tasks/`](tasks/), written to try the runner and to copy when you write
   your own. They are not part of the official set and their results are not comparable with the leaderboard.
 
-| Task                     | Area       | Level  | Perf profile |
+| Example task             | Area       | Level  | Perf profile |
 |--------------------------|------------|--------|--------------|
 | e01-interval-merge       | algorithms | easy   | yes          |
 | e02-expression-evaluator | parsing    | medium |              |
+
+### The official pack is not a secret
+Prompts, tests and reference solutions are scrambled so that crawlers, code search and anyone (or any coding agent)
+just browsing the repository do not read them, and so that they are less likely to end up in what models learn from.
+**The key is in [`runner/taskpack.py`](runner/taskpack.py): whoever wants to read the tasks can.** It does not stop
+cheating.
+
+- Please **do not publish the content in clear text** (issues, posts, forks with the tasks unpacked, answers).
+- While benchmarking, the model receives only the prompt. The runner writes tests to disk only while it evaluates an
+  answer; its output in `results/` (git-ignored) holds the prompts, failing test names and messages.
+- To benchmark a coding **agent** (a tool that can read files or browse the web), give it only the prompt
+  (`run_task.py prompt`) in an isolated folder or machine without this repository and without web access, then score its
+  files with `run_task.py run`. Nothing in this repository enforces that.
+- Every file the model must not see carries a canary string: a model able to repeat it has been trained on these files
+  or shown them. If the set leaks, it is replaced by a new version.
 
 ## Requirements
 
@@ -35,12 +50,16 @@ Tested on Windows 11 only.
 
 ## Quick start
 
-    python runner/run_task.py validate tasks/e01-interval-merge      # the skeleton must fail, the reference must pass
-    python runner/llm_bench.py --endpoint http://localhost:1234/v1 --model <model id> --hardware "CPU, RAM, GPU"
+    # 1) check your setup and measure the reference solutions on your machine (all tasks must be valid)
+    python runner/run_task.py validate official/dotnetbench-official-v1.dnbpack --update-perf
+    # 2) benchmark a model on the official tasks
+    python runner/llm_bench.py --endpoint http://localhost:1234/v1 --model <model id> --hardware "CPU, RAM, GPU" --tasks-dir official/dotnetbench-official-v1.dnbpack
 
-Time ratios compare the model's program with the numbers in `reference_perf.json`, which were measured on the
-maintainer's machine. Before comparing times, measure the reference on yours:
-`python runner/run_task.py validate tasks/e01-interval-merge --update-perf` (this changes a tracked file).
+Without `--tasks-dir` the runner uses the two example tasks: a quick way to try it.
+
+Time ratios compare the model's program with the reference solution. The numbers shipped with the tasks were measured on
+the maintainer's machine: `--update-perf` replaces them with yours (for a pack they are kept in `.local/`, git-ignored;
+for a task folder it rewrites its `reference_perf.json`).
 
 ## Task layout
 - `prompt.md`: text given to the model (English)
@@ -52,16 +71,25 @@ maintainer's machine. Before comparing times, measure the reference on yours:
 - `reference_perf.json`: reference perf numbers, written by `validate`
 
 ## Task set
-The tasks live in `tasks/` by default; `llm_bench.py --tasks-dir DIR` (or `DNB_TASKS_DIR`) reads another folder, which
-may belong to another repository. `<tasks folder>/suite.json` holds the `name` and `version` of the set: increase the
-version when any prompt, skeleton, test, perf workload or task is changed, added or removed. Results of different
-versions are not comparable.
+The tasks are read from `tasks/` by default; `llm_bench.py --tasks-dir` (or `DNB_TASKS_DIR`) takes another folder, which
+may belong to another repository, or a pack (`.dnbpack` file). `<tasks folder>/suite.json` holds the `name` and
+`version` of the set: increase the version when any prompt, skeleton, test, perf workload or task is changed, added or
+removed. Results of different versions are not comparable.
+
+A pack is made from a task folder (its line endings are normalized, so the same tasks give the same content):
+
+    python runner/taskpack.py build <tasks folder> <file.dnbpack>
+    python runner/taskpack.py check <tasks folder> <file.dnbpack>   # fails if the pack is out of date
+    python runner/taskpack.py info  <file.dnbpack>                  # set, version, task names, canary
 
 ## Usage
     python runner/run_task.py validate <task dir> [--update-perf]   # reference_perf.json is only (re)written when missing or with --update-perf
     python runner/run_task.py run <task dir> <candidate file or folder>
     python runner/run_task.py prompt <task dir>                     # full prompt for the model (prompt.md + skeleton files)
-    python runner/flaky_check.py [--runs 10] [--load] [task_dir ...]   # repeat the reference run to detect unstable tests
+    python runner/flaky_check.py [--runs 10] [--load] [task_dir ...]   # repeat the reference run to detect unstable tests (task folders only)
+
+A task inside a pack is written `<file.dnbpack>/<id>` (e.g. `official/dotnetbench-official-v1.dnbpack/006`);
+`validate <file.dnbpack>` checks all its tasks.
 
 `runner/prompting.py` also has `extract_code(response, task_cfg)`: takes the ```csharp/cs block that is the file itself (the last one that declares a type named like the editable file or a namespace, so an "Example usage" snippet before or after it is ignored; else the longest C# block; else the last untagged block that looks like C#, else the longest block that is not
 bash/json/xml/...) of a model answer, after removing `<think>...</think>`; the whole answer if there are no fences.
@@ -127,8 +155,8 @@ Known limit: the token budget and the loop detector thresholds were chosen on ru
 
 `add` writes `leaderboard/runs/<id>.json`; `build` regenerates `leaderboard/LEADERBOARD.md` and
 `leaderboard/index.html` (a single static page) from those files: never edit them by hand.
-- Only complete runs enter: `standard: true`, clean checkout and task folder, every task of the set with all its
-  attempts, all scorable.
+- Only complete runs enter: `standard: true`, clean checkout and task folder (or pack file), every task of the set with
+  all its attempts, all scorable.
 - A data file holds settings, hardware, scores and per-task counts. It holds no answers, code, logs, server address or
   local paths. `--hardware` and `--note` are published as written: keep personal data and test details out of them.
 - Runs are compared only within the same track, task set version and rules version. `--track community` marks results
@@ -161,6 +189,8 @@ top-level fields instead:
 ## Known limits
 - **No isolation** (see the warning at the top): the candidate's code runs on the host machine, in the same process as
   the profiler.
+- The official tasks can be read by anyone who wants to (see above): results declared by others cannot be trusted
+  without checking.
 - Perf results are BEST-EFFORT and NOT tamper-proof. Tests and perf run in SEPARATE work dirs: the perf work dir is
   created only after the test phase, from copies of the skeleton, perf project, `PerfHarness.cs` and the candidate's files
   that the runner read into memory BEFORE any candidate code ran, and it contains no tests. Candidate code executing in the
@@ -182,7 +212,7 @@ top-level fields instead:
 - `DNB_WORK_DIR`: where run work dirs are created (default `%TEMP%/dnbw`, i.e. OUTSIDE the repo so that MSBuild/NuGet/global.json files of the repo
   or its parents do not apply; each work dir also gets empty `Directory.Build.props/.targets`, `Directory.Packages.props` and `global.json`). Work dirs are deleted after each run. The `dotnet` subprocesses use `<work root>/tmp` as `TEMP`/`TMP`, so setting this variable moves temporary files too; that folder is not cleaned automatically. NuGet folders are not touched: move them with the standard `NUGET_PACKAGES`, `NUGET_HTTP_CACHE_PATH` and `NUGET_SCRATCH`.
 - `DNB_RESTORE_TIMEOUT_S`: timeout of the separate `dotnet restore` step (default 300); a restore failure/timeout is `infra_error`.
-- `DNB_KEEP=1` or `--keep`: do not delete the work dir (debugging). Without it, work dirs are removed with retries (exponential backoff; a warning goes to stderr if one cannot be deleted) and stale directories are swept from the work root at start-up: only those named exactly like the runner's own (`dnb_` / `dnbo_` + 8 characters `[a-z0-9_]`), without the `.dnb_keep` marker file (runs with `--keep` / `DNB_KEEP=1` write it, so kept dirs are never swept), and older than the sweep age (see `DNB_SWEEP_AGE_S`).
+- `DNB_KEEP=1` or `--keep`: do not delete the work dir (debugging). Without it, work dirs are removed with retries (exponential backoff; a warning goes to stderr if one cannot be deleted) and stale directories are swept from the work root at start-up: only those named exactly like the runner's own (`dnb_` / `dnbo_` + 8 characters `[a-z0-9_]`; the `dnbv_` folder of a pack, which holds only prompts and skeletons, lasts as long as the command and is not swept), without the `.dnb_keep` marker file (runs with `--keep` / `DNB_KEEP=1` write it, so kept dirs are never swept), and older than the sweep age (see `DNB_SWEEP_AGE_S`).
 - `DNB_SWEEP_AGE_S`: minimum age of a directory before the start-up sweep may delete it. Default: twice the longest possible run (2 x (2 restore timeouts + `timeout_s` + build timeout + `perf_timeout_s` + 600 s)), so a run in progress (e.g. of another runner process) is never touched.
 - `DNB_BUILD_TIMEOUT_S` (default 300): timeout of the separate perf `dotnet build` step.
 - `DNB_HANG_TIMEOUT_S` (default 60): `dotnet test --blame-hang-timeout`: a test host that makes no progress for that long (deadlock, runaway recursion that kills the host silently) is stopped and reported as `fail` with `reason: crashed ...` and the test that was running, instead of waiting for the whole `timeout_s`.
@@ -192,6 +222,7 @@ top-level fields instead:
     python runner/test_prompting.py
     python runner/test_llm_bench.py      # fake server: no model, no dotnet
     python runner/test_leaderboard.py
+    python runner/test_taskpack.py
 
 ## License
 [MIT](LICENSE)
