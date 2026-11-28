@@ -1,0 +1,5 @@
+{
+  "name": "dotnetbench-examples",
+  "version": 1,
+  "_comment": "Version of the task set. Increase it when any prompt, skeleton, test, perf workload or task is changed, added or removed: results of different versions are not comparable."
+}
