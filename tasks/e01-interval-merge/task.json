@@ -1,0 +1,10 @@
+{
+  "id": "e01-interval-merge",
+  "category": "algorithms",
+  "difficulty": "easy",
+  "target_framework": "net10.0",
+  "editable": ["Lib/IntervalMerger.cs"],
+  "perf": true,
+  "timeout_s": 240,
+  "perf_timeout_s": 240
+}

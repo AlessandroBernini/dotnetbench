@@ -1,0 +1,120 @@
+{
+  "id": "spark-x2.5-4b-q8-s1-r2",
+  "track": "official",
+  "verified": true,
+  "model": "spark-x2.5-4b",
+  "quantization": "Q8_0",
+  "label": "Q8",
+  "publisher": "XHToken",
+  "arch": "spark2_5",
+  "context_length": 128000,
+  "date": "2026-11-26",
+  "suite": {
+    "name": "dotnetbench-official",
+    "version": 1,
+    "tasks": 10
+  },
+  "rules_version": 2,
+  "profile": "reasoning",
+  "sampling": "server defaults",
+  "max_tokens": 32000,
+  "attempts_per_task": 3,
+  "benchmark_commit": "c0088d36fdf12d458c3ed0c88ca5d48015fd3376",
+  "hardware": "Ryzen 5 9600X, 32 GB DDR5, RTX 4060 8 GB + GTX 1660 SUPER 6 GB, Windows 11; LM Studio on the same machine as the tests",
+  "note": "GPU usage not recorded.",
+  "metrics": {
+    "pass_at_1": 0.033,
+    "pass_at_k": 0.1,
+    "test_score": 0.091
+  },
+  "attempts_passed": 1,
+  "attempts_total": 30,
+  "tasks_solved": 1,
+  "outcomes": {
+    "passed": 1,
+    "test_fail": 3,
+    "compile_error": 2,
+    "budget": 22,
+    "loop": 2,
+    "timeout": 0,
+    "perf_fail": 0,
+    "other": 0
+  },
+  "usage": {
+    "completion_tokens": 824085,
+    "generation_seconds": 22190,
+    "tokens_per_second": 37.1
+  },
+  "tasks": {
+    "001-linq-top-customers": {
+      "passes": 0,
+      "attempts": 3,
+      "test_score": 0.576,
+      "time_ratio": null,
+      "alloc_ratio": null
+    },
+    "002-csv-line-parser": {
+      "passes": 0,
+      "attempts": 3,
+      "test_score": 0.0,
+      "time_ratio": null,
+      "alloc_ratio": null
+    },
+    "003-async-bounded-parallelism": {
+      "passes": 0,
+      "attempts": 3,
+      "test_score": 0.0,
+      "time_ratio": null,
+      "alloc_ratio": null
+    },
+    "004-di-decorator": {
+      "passes": 0,
+      "attempts": 3,
+      "test_score": 0.0,
+      "time_ratio": null,
+      "alloc_ratio": null
+    },
+    "005-ef-customer-summaries": {
+      "passes": 0,
+      "attempts": 3,
+      "test_score": 0.0,
+      "time_ratio": null,
+      "alloc_ratio": null
+    },
+    "006-ttl-lru-cache": {
+      "passes": 0,
+      "attempts": 3,
+      "test_score": 0.0,
+      "time_ratio": null,
+      "alloc_ratio": null
+    },
+    "007-aspnet-orders-api": {
+      "passes": 0,
+      "attempts": 3,
+      "test_score": 0.0,
+      "time_ratio": null,
+      "alloc_ratio": null
+    },
+    "008-ef-inventory-reservation": {
+      "passes": 1,
+      "attempts": 3,
+      "test_score": 0.333,
+      "time_ratio": null,
+      "alloc_ratio": null
+    },
+    "009-log-analyzer-streaming": {
+      "passes": 0,
+      "attempts": 3,
+      "test_score": 0.0,
+      "time_ratio": null,
+      "alloc_ratio": null
+    },
+    "010-ordered-pipeline": {
+      "passes": 0,
+      "attempts": 3,
+      "test_score": 0.0,
+      "time_ratio": null,
+      "alloc_ratio": null
+    }
+  }
+}

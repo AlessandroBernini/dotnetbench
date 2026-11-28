@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "_comment": "Standard run rules, identical for every model. Sampling (temperature, top_p, top_k, min_p, repeat_penalty) is NOT set: the inference server decides, as in real use. A profile may set those keys for trials. Changing any value means a NEW version: results of different versions are not comparable.",
+  "system_prompt": "You are an expert C# / .NET developer. Follow the task exactly and reply in the format the task asks for. Do not add explanations unless asked.",
+  "attempts": 3,
+  "max_tokens": 32000,
+  "timeouts_s": {
+    "first_token": 900,
+    "idle": 120,
+    "total": 7200
+  },
+  "loop_detector": {
+    "repeats": 15,
+    "window_lines": 60,
+    "min_line_chars": 30,
+    "block_window_lines": 100,
+    "block_repeated_share": 0.9
+  },
+  "profiles": {
+    "reasoning": {},
+    "plain": {}
+  }
+}

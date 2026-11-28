@@ -1,0 +1,9 @@
+{
+  "id": "e02-expression-evaluator",
+  "category": "parsing",
+  "difficulty": "medium",
+  "target_framework": "net10.0",
+  "editable": ["Lib/Calculator.cs"],
+  "perf": false,
+  "timeout_s": 240
+}
