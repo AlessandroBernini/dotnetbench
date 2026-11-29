@@ -16,6 +16,30 @@ The server needs an OpenAI-compatible API.
 - Environment defaults: `DNB_LLM_ENDPOINT`, `DNB_LLM_MODEL`, `DNB_LLM_API_KEY` (optional bearer token),
   `DNB_TASKS_DIR`.
 
+## Setting up LM Studio
+Only LM Studio has been tried.
+
+1. Download the model and load it with a **context length of at least 36000 tokens**: the answer budget alone is 32000.
+   The first runs on the leaderboard used 128000 or more. With a smaller context the result does not describe the model;
+   the runner warns when LM Studio reports one.
+2. Start the local server (Developer tab). The default endpoint is `http://localhost:1234/v1`.
+3. The value for `--model` is the model identifier shown in the Developer tab; `http://localhost:1234/v1/models` lists
+   them.
+
+## Before a long run
+A full run takes hours.
+
+- **Keep the computer awake** (power settings): requests cut by sleep become `llm_error`. Running the same command again
+  repeats them.
+- **Do not update or change the clone until the run is finished**: after `git pull` the run cannot be resumed (use a new
+  `--out`), and a modified or untracked file seen at any start keeps it off the leaderboard. Results under `results/`
+  are ignored by git and are fine.
+- To publish it, the run must use the official pack, every task, the standard rules (no `--attempts`, `--max-tokens`,
+  timeout or `--profiles` option), an unmodified `git clone` (not a ZIP download) and a score for every attempt. The
+  runner warns at the start about what it can already tell.
+- If `python` is not found, or opens the Microsoft Store on Windows, install Python with the "Add to PATH" option or use
+  `py` instead.
+
 ## Hardware
 The server does not report the machine it runs on. If the endpoint is an address of the machine that runs the benchmark
 (e.g. `localhost` or its own network address), the runner records CPU, RAM, GPUs and operating system, without any
@@ -33,7 +57,10 @@ machine or user name; `python runner/hardware.py` shows what would be recorded.
     python runner/flaky_check.py [--runs 10] [--load] [task_dir ...]   # repeat the reference run to find unstable tests (task folders only)
 
 A task inside a pack is written `<file.dnbpack>/<id>` (e.g. `official/dotnetbench-official-v1.dnbpack/006`);
-`validate <file.dnbpack>` checks all its tasks.
+`validate <file.dnbpack>` checks all its tasks and ends with `N/N tasks valid` (exit code 0 only if all are).
+
+For a task inside a pack, `validate` and `run` print only outcomes, test counts, measures and error codes: no logs and
+no test names. A failed NuGet restore is the exception, its log is shown.
 
 ## Reference timings
 Time ratios compare the model's program with the reference solution. The numbers shipped with the tasks were measured on
@@ -110,8 +137,13 @@ answer, then compiled, tested and profiled like any candidate. The extraction (`
 A model can be benchmarked only on tasks with ONE editable file.
 
 ## Resuming a run
-Running again with the same `--out` skips the attempts already completed (`llm_error` ones are retried). Without
-`--out`, every start creates a new folder.
+Running again with the same `--out` keeps the attempts that have a score and repeats the others:
+
+- `llm_error`: the model is asked again;
+- `infra_error`, `perf_invalid`: the saved answer is evaluated again, without asking the model. (If its `candidate/`
+  folder is missing, the model is asked again.)
+
+At the end the runner lists the attempts still without a score. Without `--out`, every start creates a new folder.
 
 The runner refuses to resume if any of these differs from `run_config.json`: model, `--label`, profile or its version,
 sampling parameters, max tokens, system prompt, loop detector, task set version, or the commit of the benchmark or of

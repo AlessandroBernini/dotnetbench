@@ -29,6 +29,8 @@ A result has a `status` for correctness and build, and the perf run has its own.
 | `infra_error` | NuGet, network, SDK or MSBuild problem. NOT the model's fault: rerun it, do not count it as a failure |
 | `llm_error` | only in runs against a model: the server did not answer properly. Rerun it |
 
+In a run against a model, "rerun" means [resuming the run](running.md#resuming-a-run).
+
 | perf `status` | Meaning |
 |---------------|---------|
 | `ok` | measured |
@@ -58,7 +60,8 @@ How `infra_error` is decided:
   is never scanned for such text, and no exit code of the perf program is special: any non-zero exit, including
   `Environment.Exit(n)`, is `perf_fail`.
 
-`flaky_check.py` and `failed_tests` list the full display name of failing test cases (theory arguments included).
+`flaky_check.py` and `failed_tests` (in `result.json`, and in the output of `run_task.py` for task folders) list the
+full display name of failing test cases (theory arguments included).
 
 ## Submitting your results
     python runner/publish.py results/<run> [--hardware TEXT] [--note TEXT] [--dry-run]
@@ -75,8 +78,10 @@ your clone is modified.
 - GitHub records the commit with your account's name and e-mail
   ([settings](https://github.com/settings/emails) to keep the address private).
 - `--hardware` replaces the description recorded by the run (needed if the server was on another machine).
-- `--dry-run` only shows the file.
-- Without the GitHub CLI, the command saves the file and tells you where to upload it.
+- `--dry-run` only shows the file. It does not contact GitHub, so the id starts with `community-` instead of your user
+  name, and it does not check that the commit is on `main` or that the run was already submitted.
+- The [GitHub CLI](https://cli.github.com) is optional: without it, the command saves the file and tells you where to
+  upload it. After installing it, open a new terminal and run `gh auth login`.
 - Community results are declared by whoever ran them and shown as not verified. They appear after the maintainer accepts
   the pull request.
 

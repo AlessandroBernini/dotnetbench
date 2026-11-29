@@ -25,8 +25,8 @@ Scrambling is not a security mechanism: scores rely on the rules being followed.
 - The runner extracts the tests (and, for `validate`, the reference solutions) to the work folder only while it
   evaluates, and deletes them afterwards. They stay there if you use `--keep` / `DNB_KEEP=1`, or, until a later
   evaluation sweeps them, if the process is killed.
-- `results/` (git-ignored) and the output of `validate` / `run` contain failing test names with their arguments and the
-  end of the test log, which can show expected values. Do not post them either.
+- `validate` / `run` do not print logs or test names of packed tasks. `results/` (git-ignored) contains failing test
+  names with their arguments and the end of the test log, which can show expected values. Do not read or post them.
 - Every C# file of the pack's tests, perf programs and reference solutions ends with a canary string
   (`taskpack.py info` shows it): a model able to repeat it has been trained on these files or shown them. If the set
   leaks, it is replaced by a new version.
