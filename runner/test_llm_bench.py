@@ -458,6 +458,60 @@ def test_git_state_outside_a_checkout_is_unknown():
         lb.REPO = orig
 
 
+def test_hardware_is_detected_only_for_a_server_on_this_machine():
+    orig = lb.hardware.describe
+    lb.hardware.describe = lambda: "AUTO-BOX"
+    try:
+        assert lb.machine("", "http://127.0.0.1:1/v1") == ("AUTO-BOX", "auto")
+        assert lb.machine("", "http://localhost:1/v1") == ("AUTO-BOX", "auto")
+        assert lb.machine("", "http://203.0.113.5/v1") == ("", None)  # TEST-NET: never an address of this machine
+        assert lb.machine("typed", "http://127.0.0.1:1/v1") == ("typed", "manual")
+        lb.hardware.describe = lambda: ""
+        assert lb.machine("", "http://127.0.0.1:1/v1") == ("", None)
+    finally:
+        lb.hardware.describe = orig
+
+
+def test_hardware_description_helpers():
+    h = lb.hardware
+    assert h.clean_cpu("AMD Ryzen 5 9600X 6-Core Processor   ") == "AMD Ryzen 5 9600X"
+    assert h.clean_cpu("Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz") == "Intel Core i7-8700"
+    assert h.parse_nvidia_smi("GPU A, 8188\nGPU B, 6144\nbroken line\n") == ["GPU A 8 GB", "GPU B 6 GB"]
+    orig = h.cpu, h.ram_gb, h.gpus, h.os_name
+    try:
+        h.cpu, h.ram_gb, h.os_name = lambda: "CPU", lambda: 32, lambda: "OS"
+        h.gpus = lambda: ["G1", "G2"]
+        assert h.describe() == "CPU, 32 GB RAM, G1 + G2, OS"
+        h.gpus = lambda: 1 / 0  # what cannot be read is left out
+        assert h.describe() == "CPU, 32 GB RAM, OS"
+        h.cpu, h.ram_gb = lambda: 1 / 0, lambda: 0
+        assert h.describe() == ""
+    finally:
+        h.cpu, h.ram_gb, h.gpus, h.os_name = orig
+
+
+def test_run_records_hardware_and_resume_keeps_it():
+    def cfg(text="", source=None):
+        return {"started": "s", "standard": True, "hardware": text, "hardware_source": source}
+    keep = lb.resume_config(cfg("typed", "manual"), cfg("AUTO", "auto"))
+    assert (keep["hardware"], keep["hardware_source"]) == ("typed", "manual")
+    assert lb.resume_config(cfg("AUTO", "auto"), cfg("typed", "manual"))["hardware"] == "typed"
+    assert lb.resume_config({"started": "s", "standard": True, "hardware": "old"}, cfg())["hardware"] == "old"
+    assert lb.resume_config(cfg(), cfg("AUTO", "auto"))["hardware"] == "AUTO"
+    s = Fake()
+    orig, orig_describe = lb.run_task.evaluate, lb.hardware.describe
+    lb.run_task.evaluate = fake_eval_factory([])
+    lb.hardware.describe = lambda: "AUTO-BOX"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run"
+            assert lb.main(["--endpoint", s.url, "--model", "m", "--tasks", "e01", "--out", str(out)]) == 0
+            rc = json.loads((out / "run_config.json").read_text(encoding="utf-8"))
+            assert (rc["hardware"], rc["hardware_source"]) == ("AUTO-BOX", "auto")
+    finally:
+        lb.run_task.evaluate, lb.hardware.describe = orig, orig_describe
+
+
 def test_summarize():
     rs = [
         {"task": "a", "attempt": 1, "scorable": True, "overall_status": "pass", "passed": 5, "total": 5},

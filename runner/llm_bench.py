@@ -10,6 +10,7 @@ run_config.json and runs of different versions are never resumed together.
 
 Run rules (attempts, token budget, timeouts, loop detector, system prompt) come from bench_profiles.json (versioned).
 Sampling parameters are NOT sent: the inference server decides, so a model is measured as it is really used.
+The machine is described automatically (see hardware.py) when the server runs on it; otherwise use --hardware.
 `--profile auto` (default) sends a tiny probe and records `reasoning` if the server returns reasoning
 (reasoning_content / reasoning tokens / <think>), else `plain`.
 Overriding --attempts, --max-tokens or a timeout marks the run `standard: false`.
@@ -49,6 +50,7 @@ PROFILES_PATH = REPO / "bench_profiles.json"
 TASKS_DIR = REPO / "tasks"
 sys.path.insert(0, str(RUNNER_DIR))
 
+import hardware  # noqa: E402
 import run_task  # noqa: E402
 import taskpack  # noqa: E402
 from prompting import build_prompt, extract_code  # noqa: E402
@@ -465,7 +467,17 @@ def resume_config(old: dict, new: dict) -> dict:
             states = (old[key].get("dirty"), new[key].get("dirty"))
             dirty = True if True in states else None if None in states else False
             merged[key] = {**new[key], "dirty": dirty}
+    if new.get("hardware_source") != "manual" and old.get("hardware"):  # only an explicit --hardware replaces it
+        merged["hardware"], merged["hardware_source"] = old["hardware"], old.get("hardware_source", "manual")
     return merged
+
+
+def machine(text: str, endpoint: str) -> tuple[str, str | None]:
+    """(hardware description, "manual" | "auto" | None). This machine says nothing about a server on another one."""
+    if text:
+        return text, "manual"
+    found = hardware.describe() if hardware.is_local(endpoint) else ""
+    return found, "auto" if found else None
 
 
 def default_out(model: str, stamp: str) -> Path:
@@ -483,7 +495,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tasks", nargs="*")
     ap.add_argument("--tasks-dir", default=os.environ.get("DNB_TASKS_DIR"),
                     help="task set: a folder or a .dnbpack file (default: tasks/)")
-    ap.add_argument("--hardware", default="", help="free text describing the machine that serves the model")
+    ap.add_argument("--hardware", default="", help="free text describing the machine that serves the model "
+                    "(default: detected, if the server runs on this machine)")
     ap.add_argument("--out")
     ap.add_argument("--profiles", help="alternative profiles file (non-standard run)")
     ap.add_argument("--attempts", type=int, help="override (non-standard run)")
@@ -534,6 +547,7 @@ def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) if args.out else default_out(args.model, stamp)
+    machine_text, machine_source = machine(args.hardware, args.endpoint)
     run_config = {"model": args.model, "label": args.label, "endpoint": args.endpoint, "profile": name,
                   "profile_version": prof["version"], "profile_detected": detection, "params": params,
                   "sampling": "profile" if params else "server defaults",
@@ -541,7 +555,7 @@ def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
                   "max_tokens": max_tokens, "attempts": attempts, "timeouts_s": tmo,
                   "loop_detector": prof["loop_detector"], "system_prompt": prof["system_prompt"],
                   "standard": standard, "profiles_file": args.profiles, "benchmark": git_info(), "started": stamp,
-                  "suite": suite, "hardware": args.hardware}
+                  "suite": suite, "hardware": machine_text, "hardware_source": machine_source}
     cfg_file = out / "run_config.json"
     if cfg_file.exists():
         old = json.loads(cfg_file.read_text(encoding="utf-8"))
@@ -565,6 +579,11 @@ def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
            "max_tokens": max_tokens, "system_prompt": prof["system_prompt"], "loop": prof["loop_detector"],
            "stream_cfg": {"first_token": tmo["first_token"], "idle": tmo["idle"], "total": tmo["total"],
                           "loop": prof["loop_detector"]}}
+    if run_config["hardware"]:
+        print(f"hardware ({run_config['hardware_source']}): {run_config['hardware']}")
+    else:
+        print("note: hardware not recorded (is the server on another machine?). Describe it with --hardware; "
+              "it is needed to publish the results.")
     pack = run_task.pack_of(tasks_dir)
     if pack and any(json.loads((t / "task.json").read_text(encoding="utf-8")).get("perf")
                     and not run_task.local_reference_perf(pack, t.name).exists() for t in selected):
@@ -590,6 +609,8 @@ def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
     k = f"  pass@{attempts} {m['pass_at_k']}" if attempts > 1 else ""
     print(f"\n{args.model}: pass@1 {m['pass_at_1']}{k}  mean test score {m['test_score']}  "
           f"({m['not_scorable_attempts']} attempts not scorable: llm_error/infra). Results in {out}")
+    if run_config["standard"] and (suite or {}).get("name") == "dotnetbench-official" and not args.tasks:
+        print(f'To share these results on the community leaderboard: python runner/publish.py "{out}"')
     return 0
 
 

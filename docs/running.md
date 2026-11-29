@@ -11,10 +11,20 @@ The server needs an OpenAI-compatible API.
                                [--first-token-timeout S] [--idle-timeout S] [--total-timeout S]
 
 - `--tasks-dir` takes a task folder or a pack (see [Task sets](tasks.md)). Default: `tasks/`, the two example tasks.
-- `--hardware` is free text describing the machine that serves the model (the server does not report it).
+- `--hardware` is free text describing the machine that serves the model (see [Hardware](#hardware)).
 - `--label` is free text for what the server does not expose (e.g. the quantization).
 - Environment defaults: `DNB_LLM_ENDPOINT`, `DNB_LLM_MODEL`, `DNB_LLM_API_KEY` (optional bearer token),
   `DNB_TASKS_DIR`.
+
+## Hardware
+The server does not report the machine it runs on. If the endpoint is an address of the machine that runs the benchmark
+(e.g. `localhost` or its own network address), the runner records CPU, RAM, GPUs and operating system, without any
+machine or user name; `python runner/hardware.py` shows what would be recorded.
+
+- It lists the hardware that is present, not what the server actually uses (e.g. one GPU of two, or CPU only).
+- It cannot know that a local address leads elsewhere (SSH tunnel, port forwarding): use `--hardware` then.
+- For a server on another machine nothing is recorded: pass `--hardware`.
+- A resumed run keeps its first description unless you pass `--hardware`.
 
 ## Working on one task
     python runner/run_task.py validate <task dir> [--update-perf]   # the skeleton must fail, the reference must pass
@@ -114,8 +124,8 @@ name become `_`):
 
 - per attempt: `prompt.md`, `response.txt`, `reasoning.txt`, `candidate/`, `result.json`;
 - `run_config.json`: settings (model, label, profile, parameters, timeouts, system prompt), the **server address**, what
-  the server reports about the model, `--hardware`, the path of a `--profiles` file, the git commit and dirty flag of
-  the benchmark and of the task set, and `standard`;
+  the server reports about the model, the hardware (and whether it was detected or typed), the path of a `--profiles`
+  file, the git commit and dirty flag of the benchmark and of the task set, and `standard`;
 - `summary.json`: the metrics (see [Results and leaderboard](results.md)).
 
 **Check `results/` before sharing it.** The API key is not written, but the folder has the server address, logs can
@@ -160,3 +170,4 @@ sign it. The harness removes both from its environment before any candidate code
     python runner/test_llm_bench.py      # fake server: no model, no dotnet
     python runner/test_leaderboard.py
     python runner/test_taskpack.py
+    python runner/test_publish.py        # fake GitHub: nothing is sent

@@ -60,16 +60,43 @@ How `infra_error` is decided:
 
 `flaky_check.py` and `failed_tests` list the full display name of failing test cases (theory arguments included).
 
+## Submitting your results
+    python runner/publish.py results/<run> [--hardware TEXT] [--note TEXT] [--dry-run]
+
+The command shows the file it is going to publish, asks you to type `yes`, and opens a pull request that adds that one
+file, `leaderboard/runs/<id>.json`. If you have no fork of the repository, it creates one in your account. Nothing in
+your clone is modified.
+
+- **Which runs**: complete, standard runs of the official task set, made from an unmodified clone of a commit of the
+  `main` branch (the rules are listed below).
+- **What is published**: settings, hardware, scores and per-task counts. No answers, code, logs, server address or local
+  paths. The model id, `--label`, the hardware description and `--note` are public: text that looks like private data
+  (paths, addresses, e-mail, your user or machine name) is removed, but read what is shown before confirming.
+- GitHub records the commit with your account's name and e-mail
+  ([settings](https://github.com/settings/emails) to keep the address private).
+- `--hardware` replaces the description recorded by the run (needed if the server was on another machine).
+- `--dry-run` only shows the file.
+- Without the GitHub CLI, the command saves the file and tells you where to upload it.
+- Community results are declared by whoever ran them and shown as not verified. They appear after the maintainer accepts
+  the pull request.
+
+## Accepting a submission (maintainer)
+1. Check that the pull request changes only one new file under `leaderboard/runs/`, with `"track": "community"` and
+   `"verified": false`. Do not run code from a submission.
+2. Merge it.
+3. On a new branch run `python runner/leaderboard.py build`, commit `leaderboard/` and merge it. Until then the pages do
+   not show the run and `test_leaderboard.py` reports them as out of date.
+
 ## Leaderboard
-    python runner/leaderboard.py add results/<run> --id model-quant-s1-r2 --track community [--hardware TEXT] [--note TEXT] [--replace]
+    python runner/leaderboard.py add results/<run> --id model-quant-s1-r2 --track official [--hardware TEXT] [--note TEXT] [--replace]
     python runner/leaderboard.py build [--check]
 
 `add` writes `leaderboard/runs/<id>.json`; `build` regenerates `leaderboard/LEADERBOARD.md` and `leaderboard/index.html`
 (a single static page) from those files: never edit them by hand. By convention the id ends with the task set version
 and the rules version (`-s1-r2`).
 
-- `--track` is required: `official` is for runs made and checked by the maintainer; everyone else uses `community`
-  (shown as not verified). Nothing accepts community results automatically yet.
+- `add` is how the maintainer adds runs. `--track` is required: `official` is for runs made and checked by the
+  maintainer, `community` is for everyone else (shown as not verified).
 - Only complete runs enter: `standard: true`, clean checkout and task folder (or pack file), every task of the set with
   all its attempts, all scorable. Scores of `run_task.py run` cannot enter (they are not a run).
 - **Clean means no change at all in `git status` of the whole clone** when the run starts and at every resume: a modified
@@ -77,7 +104,8 @@ and the rules version (`-s1-r2`).
   `add` / `build` and a `reference_perf.json` rewritten by `validate --update-perf` on a task folder (for a pack it goes
   to `.local/`, which is fine): commit or revert them first. A ZIP download has no git state, so its runs cannot enter.
 - A data file holds settings, hardware, scores and per-task counts. It holds no answers, code, logs, server address or
-  local paths. `--hardware` and `--note` are published as written: keep personal data and test details out of them.
+  local paths. With `add`, `--hardware` and `--note` are published as written: keep personal data and test details out of
+  them.
 - Runs are compared only within the same track, task set version and rules version.
 - The first three runs (26-28 November 2026) were made before this repository existed: their commit belongs to the
   earlier private history.
