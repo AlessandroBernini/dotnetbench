@@ -8,7 +8,7 @@ usage:
   python runner/taskpack.py check <tasks folder> <file.dnbpack>    # fails if the pack is not up to date with the folder
   python runner/taskpack.py info  <file.dnbpack>                   # set, version, task names and canary string
 
-The other runner scripts take a pack where they take a tasks folder (see README).
+The other runner scripts take a pack where they take a tasks folder (see docs/tasks.md).
 
 Format: the line DNBPACK1, a line of JSON (set name, version, number of tasks, SHA-256 of the zip), then a zip of the
 task files XORed with SHAKE-256(key + that SHA-256). Every file the model never sees ends with a comment holding a

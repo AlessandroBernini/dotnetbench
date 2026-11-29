@@ -258,7 +258,7 @@ def prepare(work: Path, src: Sources, *, tests: bool, perf: bool) -> None:
 
 
 def finalize(res: dict) -> dict:
-    """Add `overall_status` and `scorable` (see README). status alone can say `pass` while the perf run is unusable."""
+    """Add `overall_status` and `scorable` (see docs/results.md). status alone can say `pass` while the perf run is unusable."""
     perf = res.get("perf")
     overall = res["status"]
     if overall == "pass" and perf and perf.get("status") != "ok":
