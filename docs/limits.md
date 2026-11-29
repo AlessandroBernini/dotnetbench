@@ -3,9 +3,8 @@
 ## Security
 - **No isolation.** The runner compiles and runs the candidate's code on the host machine, with no container, virtual
   machine or restriction on files or network. The code runs in the same process as the profiler.
-- **The official tasks can be read** by anyone who wants to (see
-  [Task sets](tasks.md#the-official-pack-is-not-a-secret)): results declared by others cannot be trusted without
-  checking.
+- **Cheating is forbidden but cannot be prevented** (see [Task sets](tasks.md#using-the-official-pack)): results
+  declared by others cannot be trusted without checking.
 
 ## Perf results are not tamper-proof
 They are BEST-EFFORT.

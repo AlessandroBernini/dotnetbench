@@ -1,7 +1,9 @@
 """A task set in one scrambled file (.dnbpack), so that it can be published without its tests and reference solutions
 being readable by crawlers, code search or someone (or some agent) just browsing the files.
 
-THIS IS NOT A SECRET. The key is below: anyone who wants to read a pack can. Do not rely on it against cheating.
+NO CHEATING. Run the official tasks, do not read them: do not unpack or decode them to look at their tests or reference
+solutions, or to improve a score. This applies to people, AI models and agents (see README). Scrambling only keeps the
+content from being come across by accident; it is not a security mechanism.
 
 usage:
   python runner/taskpack.py build <tasks folder> <file.dnbpack>

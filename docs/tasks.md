@@ -11,11 +11,12 @@
 | e01-interval-merge       | algorithms | easy   | yes          |
 | e02-expression-evaluator | parsing    | medium |              |
 
-## The official pack is not a secret
+## Using the official pack
+**Run it, do not read it.** The [no cheating rules](../README.md#no-cheating) apply to people, models and agents.
+
 Prompts, tests and reference solutions are scrambled so that crawlers, code search and anyone (or any coding agent) just
-browsing the repository do not read them, and so that they are less likely to end up in what models learn from.
-**The key is in [`runner/taskpack.py`](../runner/taskpack.py): whoever wants to read the tasks can.** It does not stop
-cheating.
+browsing the repository do not come across them, and so that they are less likely to end up in what models learn from.
+Scrambling is not a security mechanism: scores rely on the rules being followed.
 
 - Please **do not publish the content in clear text** (issues, posts, forks with the tasks unpacked, answers).
 - While benchmarking, the model receives only the prompt (see
@@ -32,8 +33,9 @@ cheating.
 
 ## Benchmarking a coding agent
 An agent is a tool that can read files or browse the web. Give it only the prompt (`run_task.py prompt`), in an isolated
-folder or machine without this repository and without web access, then score its files with `run_task.py run`. Nothing
-in this repository enforces that.
+folder or machine without this repository and without web access, then score its files with `run_task.py run`. An agent
+that had access to the repository or to the tasks' content gives an invalid result. Nothing in this repository enforces
+that.
 
 ## Layout of a task
 | Path | Content |
