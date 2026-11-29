@@ -3,6 +3,8 @@ Run:  python -I runner/test_taskpack.py
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import shutil
 import sys
@@ -135,6 +137,56 @@ def test_views_hold_only_what_is_needed_and_are_removed():
             assert not view.exists() and run_task.pack_of(view) is None
     finally:
         run_task.WORK_ROOT, run_task.LOCAL_PERF_DIR = orig_root, orig_perf
+
+
+def output_of(argv: list[str]) -> tuple[int, str]:
+    orig, out = sys.argv, io.StringIO()
+    sys.argv = ["run_task.py", *argv]
+    try:
+        with contextlib.redirect_stdout(out):
+            code = run_task.main()
+    finally:
+        sys.argv = orig
+    return code, out.getvalue()
+
+
+def test_nothing_of_a_packed_task_is_printed():
+    secret = {"log": "Failed SecretTest(arg: 42) error CS0103: SecretName", "failed_tests": ["SecretTest(arg: 42)"]}
+    mode = {"valid": True}
+
+    def fake_eval(task, cfg, cand):
+        if cand is None:  # the skeleton
+            return {"status": "fail", "passed": 0, "failed": 2, "total": 2, **secret}
+        if mode["valid"]:
+            return {"status": "pass", "passed": 2, "total": 2,
+                    "perf": {"status": "ok", "time_ms": 1.0, "allocated_mb": 2.0, "extra": "SecretValue"}}
+        if mode.get("restore"):
+            return {"status": "infra_error", "reason": "restore failed", "log": "error NU1301: no network"}
+        return {"status": "compile_error", "passed": 0, "total": 0, **secret}
+    orig = run_task.evaluate, run_task.WORK_ROOT, run_task.LOCAL_PERF_DIR
+    run_task.evaluate = fake_eval
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_task.WORK_ROOT, run_task.LOCAL_PERF_DIR = Path(tmp) / "work", Path(tmp) / "local"
+            pack = packed(tmp)
+            total = len(tp.Pack(pack).task_names())
+            code, out = output_of(["validate", str(pack)])
+            assert code == 0 and out.rstrip().endswith(f"{total}/{total} tasks valid") and "Secret" not in out, out
+            assert '"failed": 2' in out and '"time_ms": 1.0' in out and "CS0103" in out
+            mode["valid"] = False
+            code, out = output_of(["validate", str(pack)])
+            assert code == 1 and f"0/{total} tasks valid" in out and "Secret" not in out and "are not shown" in out, out
+            mode["restore"] = True
+            code, out = output_of(["validate", f"{pack}/e01"])
+            assert code == 1 and "no network" in out and "Secret" not in out and "tasks valid" not in out, out
+            candidate = TASKS / E01 / "reference" / "Lib" / "IntervalMerger.cs"
+            mode.pop("restore")
+            code, out = output_of(["run", f"{pack}/e01", str(candidate)])
+            assert code == 0 and "compile_error" in out and "Secret" not in out, out
+            code, out = output_of(["run", str(TASKS / E01), str(candidate)])  # a task folder shows everything
+            assert "SecretTest" in out
+    finally:
+        run_task.evaluate, run_task.WORK_ROOT, run_task.LOCAL_PERF_DIR = orig
 
 
 def test_a_plain_folder_is_used_as_it_is():

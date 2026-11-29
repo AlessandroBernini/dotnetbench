@@ -28,9 +28,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import leaderboard  # noqa: E402
+from llm_bench import OFFICIAL_SUITE  # noqa: E402
 
 UPSTREAM = "AlessandroBernini/dotnetbench"
-OFFICIAL_SUITE = "dotnetbench-official"
 UPLOAD_URL = f"https://github.com/{UPSTREAM}/upload/main/leaderboard/runs"
 REMOVED = "[removed]"
 MODEL_FIELDS = ("model", "quantization", "label", "publisher", "arch", "hardware", "note")

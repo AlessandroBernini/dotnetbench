@@ -6,7 +6,8 @@ usage:
   python runner/run_task.py prompt <task_dir>      (full prompt given to the model)
 
 <task_dir> may be a task inside a pack, as <file>.dnbpack/<id>; `validate <file>.dnbpack` checks all its tasks.
-For a packed task, reference perf numbers measured here (--update-perf) are kept in .local/, not in the pack.
+For a packed task, reference perf numbers measured here (--update-perf) are kept in .local/, not in the pack, and only
+outcomes, counts and measures are printed (no logs, no test names).
 
 options: --keep (or DNB_KEEP=1) keeps the work dir; DNB_WORK_DIR overrides %TEMP%/dnbw (subprocess temp: its tmp/);
   validate --update-perf rewrites reference_perf.json (otherwise only written when it is missing)
@@ -421,9 +422,42 @@ def main() -> int:
                 names = pack.task_names()
             else:
                 sys.exit(f"name the task: {sys.argv[2]}/<id>")
-            return max([run_mode(mode, view / name, update_perf) for name in names])
+            codes = [run_mode(mode, view / name, update_perf) for name in names]
+            if mode == "validate" and not selector:
+                print(f"{codes.count(0)}/{len(codes)} tasks valid")
+            return max(codes)
     except taskpack.PackError as e:
         sys.exit(f"error: {e}")
+
+
+_SHOWN = ("status", "overall_status", "scorable", "passed", "failed", "total", "reason", "integrity_failed")
+_SHOWN_PERF = ("status", "reason", "integrity_failed", "time_ms", "allocated_mb", "peak_ws_mb",
+               "time_ratio_vs_reference", "alloc_ratio_vs_reference")
+_RESTORE_FAILURES = ("restore failed", "restore timeout")
+
+
+def hidden_view(res: dict) -> dict:
+    """What is shown of the result of a packed task: outcome, counts and measures. No log and no test names: the tasks
+    of a pack are to be run, not read. Compiler / NuGet error codes are kept to help fix the setup."""
+    perf = res.get("perf")
+    shown = {k: res[k] for k in _SHOWN if k in res}
+    if perf:
+        shown["perf"] = {k: perf[k] for k in _SHOWN_PERF if k in perf}
+    codes = sorted(set(re.findall(r"\berror ((?:CS|CA|IDE|xUnit|NU|NETSDK|MSB)\d+)",
+                                  res.get("log", "") + (perf or {}).get("log", ""))))
+    if codes:
+        shown["error_codes"] = codes
+    return shown
+
+
+def failure_help(results: list[dict]) -> str:
+    """For a packed task that is not valid. Only the log of a failed restore is shown: it has no task content."""
+    for r in results:
+        for part in (r, r.get("perf") or {}):
+            if part.get("reason") in _RESTORE_FAILURES:
+                return part.get("log", "")[-1500:] + "\nThe NuGet restore failed: check the network and the NuGet sources."
+    return ("Logs and test names of packed tasks are not shown. Check the requirements (.NET 10 SDK, access to NuGet, "
+            "free disk space) and run the command again.")
 
 
 def run_mode(mode: str, task: Path, update_perf: bool) -> int:
@@ -446,15 +480,16 @@ def run_mode(mode: str, task: Path, update_perf: bool) -> int:
                     ref_path.parent.mkdir(parents=True, exist_ok=True)
                     ref_path.write_text(json.dumps(ref["perf"], indent=2), encoding="utf-8")
                     print(f"wrote {ref_path if pack else ref_path.name}")
-        brief = lambda r: {k: v for k, v in r.items() if k != "log"}
+        brief = hidden_view if pack else lambda r: {k: v for k, v in r.items() if k != "log"}
         print(json.dumps({"task": task.name, "skeleton": brief(skel), "reference": brief(ref), "valid": ok}, indent=2),
               flush=True)
         if not ok:
-            print((ref.get("log") or skel.get("log") or "")[-1500:])
+            print(failure_help([ref, skel]) if pack else (ref.get("log") or skel.get("log") or "")[-1500:])
         return 0 if ok else 1
+    packed = pack_of(task.parent) is not None
     with full_task(task) as full:
         res = with_ratios(evaluate(full, cfg, Path(sys.argv[3]).resolve()), full)
-    print(json.dumps(res, indent=2))
+    print(json.dumps(hidden_view(res) if packed else res, indent=2))
     return 0
 
 

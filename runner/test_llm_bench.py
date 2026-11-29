@@ -3,7 +3,9 @@ Run:  python -I runner/test_llm_bench.py
 """
 from __future__ import annotations
 
+import contextlib
 import http.server
+import io
 import json
 import shutil
 import sys
@@ -252,6 +254,13 @@ def fake_eval_factory(calls):
 
 
 TASK = Path(__file__).resolve().parent.parent / "tasks" / "e01-interval-merge"
+
+
+def captured(argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = lb.main(argv)
+    return code, out.getvalue()
 
 
 def test_run_attempt_outcomes():
@@ -510,6 +519,83 @@ def test_run_records_hardware_and_resume_keeps_it():
             assert (rc["hardware"], rc["hardware_source"]) == ("AUTO-BOX", "auto")
     finally:
         lb.run_task.evaluate, lb.hardware.describe = orig, orig_describe
+
+
+def test_resume_evaluates_an_unscored_answer_again_without_asking_the_model():
+    s = Fake()
+    s.mode = "ok"
+    statuses = ["infra_error", "perf_invalid", "pass", "pass", "pass"]
+    seen = []
+
+    def fake_eval(task, cfg, cand):
+        seen.append((Path(cand) / cfg["editable"][0]).read_text(encoding="utf-8"))
+        status = statuses.pop(0)
+        return {"status": status, "overall_status": status, "scorable": status == "pass", "passed": 1, "total": 1}
+    orig = lb.run_task.evaluate
+    lb.run_task.evaluate = fake_eval
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run"
+            argv = ["--endpoint", s.url, "--model", "m", "--tasks", "e01", "--out", str(out)]
+            code, text = captured(argv)
+            assert code == 0 and "No score yet for: e01-interval-merge #1, e01-interval-merge #2." in text, text
+            answers = sum(1 for b in s.requests if b.get("stream"))
+            first = json.loads((out / TASK.name / "attempt1" / "result.json").read_text(encoding="utf-8"))
+            code, text = captured(argv)
+            assert code == 0 and "No score yet" not in text and text.count("evaluated again") == 2, text
+            assert sum(1 for b in s.requests if b.get("stream")) == answers  # the model was not asked again
+            assert len(seen) == 5 and seen[3] == seen[0] and seen[4] == seen[1]  # the same answers
+            again = json.loads((out / TASK.name / "attempt1" / "result.json").read_text(encoding="utf-8"))
+            assert again["overall_status"] == "pass" and again["llm"] == first["llm"] and again["attempt"] == 1
+            sm = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+            assert sm["metrics"]["not_scorable_attempts"] == 0
+            # without the saved answer the attempt starts from the beginning
+            (out / TASK.name / "attempt1" / "result.json").write_text(
+                json.dumps({**again, "overall_status": "infra_error", "scorable": False}), encoding="utf-8")
+            shutil.rmtree(out / TASK.name / "attempt1" / "candidate")
+            statuses.append("pass")
+            captured(argv)
+            assert sum(1 for b in s.requests if b.get("stream")) == answers + 1
+    finally:
+        lb.run_task.evaluate = orig
+
+
+def test_publication_warnings():
+    clean = {"standard": True, "benchmark": {"dirty": False}, "suite": {"dirty": False}}
+    assert lb.publish_blockers(clean) == []
+    assert len(lb.publish_blockers({"standard": False, "benchmark": {"dirty": True}, "suite": {"dirty": None}})) == 3
+    assert lb.out_warning(lb.REPO / "results" / "x") is None
+    assert lb.out_warning(Path(tempfile.gettempdir()) / "x") is None
+    assert "results/" in lb.out_warning(lb.REPO / "my-run")
+    assert lb.context_warning(None, 32000) is None and lb.context_warning({}, 32000) is None
+    assert lb.context_warning({"loaded_context_length": 128000}, 32000) is None
+    assert "4096" in lb.context_warning({"loaded_context_length": 4096}, 32000)
+
+
+def test_official_run_says_whether_it_can_be_published():
+    s = Fake()
+    s.mode = "ok"
+    orig = lb.run_task.evaluate, lb.git_info, lb.suite_info
+    lb.run_task.evaluate = fake_eval_factory([])
+    suite = {"name": lb.OFFICIAL_SUITE, "version": 1, "task_count": 1, "dirty": False, "commit": "a" * 40}
+    lb.suite_info = lambda root: dict(suite)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = ["--endpoint", s.url, "--model", "m", "--tasks-dir", str(TASK.parent), "--tasks", "e01",
+                    "--hardware", "box", "--out"]
+            lb.git_info = lambda: {"commit": "a" * 40, "dirty": False}
+            _, text = captured(base + [str(Path(tmp) / "good")])
+            assert "publish.py" in text and "cannot be published" not in text, text
+            suite["task_count"] = 2
+            _, text = captured(base + [str(Path(tmp) / "partial")])
+            assert "needs every task" in text and "publish.py" not in text, text
+            lb.git_info = lambda: {"commit": "a" * 40, "dirty": True}
+            _, text = captured(base + [str(Path(tmp) / "dirty")])
+            before_attempts = text.split("#1")[0]
+            assert "cannot be published" in before_attempts and "modified or untracked" in before_attempts, text
+            assert "publish.py" not in text
+    finally:
+        lb.run_task.evaluate, lb.git_info, lb.suite_info = orig
 
 
 def test_summarize():
