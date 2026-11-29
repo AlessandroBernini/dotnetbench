@@ -178,7 +178,7 @@ def test_a_new_fork_is_waited_for():
 def test_private_text_is_removed():
     entry = {"model": r"C:\Users\Mario Rossi\models\qwen.gguf", "quantization": "Q8", "label": "mario-pc test",
              "publisher": None, "arch": "qwen", "id": "keep",
-             "hardware": r"box MARIO-PC, 192.168.1.25:5050, D:\my files\x, 32 GB RAM",
+             "hardware": r"box MARIO-PC, 192.168.0.10:8080, D:\my files\x, 32 GB RAM",
              "note": "see http://server.lan/x and me@example.com, /home/mario/run, nas.local, fe80:0:0:1::2 by mario"}
     removed = pub.scrub(entry, names=["mario", "MARIO-PC"])
     text = json.dumps(entry)
