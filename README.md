@@ -1,6 +1,6 @@
 # DotNetBench
 
-A benchmark of mid-size .NET tasks to compare language models, especially **local models on consumer GPUs**. The model
+A benchmark of mid-size .NET tasks to compare language models, especially **local models on consumer GPUs (tested on 8GB VRAM)**. The model
 writes the code; `dotnet test` suites it never sees check it and, for some tasks, its time and memory are measured.
 
 **Results: [online leaderboard](https://alessandrobernini.github.io/dotnetbench/)**
