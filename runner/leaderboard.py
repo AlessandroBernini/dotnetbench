@@ -5,7 +5,8 @@ usage:
                                    [--hardware TEXT] [--note TEXT] [--replace]
   python runner/leaderboard.py build [--check]
 
---track official is for runs made and checked by the maintainer; anyone else uses community (shown as not verified).
+--track official is for runs made and checked by the maintainer; anyone else uses community (shown as not verified)
+and normally submits with publish.py.
 `add` accepts only complete, standard runs of a known task set made from a clean checkout, and copies an explicit list
 of fields: no model answers, no code, no logs, no server address, no local paths. `--hardware` and `--note` are
 published as written.

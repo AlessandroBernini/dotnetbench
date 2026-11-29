@@ -39,6 +39,7 @@ reading them is not.**
 - Python 3 (tested with 3.11), no extra packages
 - Git
 - A server with an OpenAI-compatible API (tested with LM Studio only)
+- To share your results: a GitHub account and the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`
 
 Tested on Windows 11 only.
 
@@ -53,20 +54,29 @@ plus the NuGet downloads the first time:
 
     python runner/run_task.py validate official/dotnetbench-official-v1.dnbpack --update-perf
 
-Benchmark a model (replace the model id, the hardware and the folder name):
+Benchmark a model (replace the model id):
 
-    python runner/llm_bench.py --endpoint http://localhost:1234/v1 --model your-model-id --hardware "CPU, RAM, GPU" --tasks-dir official/dotnetbench-official-v1.dnbpack --out results/my-run
+    python runner/llm_bench.py --endpoint http://localhost:1234/v1 --model your-model-id --tasks-dir official/dotnetbench-official-v1.dnbpack --out results/my-run
+
+CPU, RAM and GPUs are recorded automatically when the server runs on the same machine; otherwise add
+`--hardware "CPU, RAM, GPU"`.
 
 **A full run takes hours** on consumer hardware (6 to 9 hours of generation alone for the runs on the leaderboard). If
 you interrupt it, repeat the same command to resume.
 
 To just try the runner, leave out `--tasks-dir`: it uses two example tasks.
 
+## Share your results
+    python runner/publish.py results/my-run
+
+It shows what will be published and asks for confirmation, then opens a pull request that adds your run to the community
+leaderboard (shown as not verified). [Details](docs/results.md#submitting-your-results).
+
 ## Documentation
 | Page | Content |
 |------|---------|
 | [Running a benchmark](docs/running.md) | options, rules, what is sent to the server, resume, output |
-| [Results and leaderboard](docs/results.md) | metrics, statuses, how a run enters the leaderboard |
+| [Results and leaderboard](docs/results.md) | metrics, statuses, submitting your results |
 | [Task sets](docs/tasks.md) | example tasks, official pack, writing your own tasks |
 | [Known limits](docs/limits.md) | isolation, tamper resistance, measurement noise |
 
