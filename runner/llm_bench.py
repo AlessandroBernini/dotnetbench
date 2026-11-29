@@ -18,8 +18,9 @@ Overriding --attempts, --max-tokens or a timeout marks the run `standard: false`
 Per task and attempt it saves, under <out>/<task>/attempt<N>/:
   prompt.md, response.txt, reasoning.txt, candidate/<editable path>, result.json
 plus <out>/run_config.json and <out>/summary.json (metrics). Re-running with the same --out RESUMES: attempts already
-completed are skipped (llm_error attempts are retried). A resumed run is standard / clean only if every start was,
-and it cannot be resumed from another commit of the benchmark or of the task set. Outputs go to results/ (git-ignored).
+scored are skipped; llm_error attempts ask the model again, infra_error and perf_invalid attempts evaluate the saved
+answer again. A resumed run is standard / clean only if every start was, and it cannot be resumed from another commit
+of the benchmark or of the task set. Outputs go to results/ (git-ignored).
 
 Evaluation is of the FINAL answer only (the reasoning is saved but never scored). Statuses added by this script:
   llm_error  server unreachable / stalled / bad reply: infrastructure, not scorable, retried on resume
@@ -58,6 +59,9 @@ from prompting import build_prompt, extract_code  # noqa: E402
 SAMPLING_PARAMS = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty")  # sent only if the profile sets them
 OPTIONAL_PARAMS = ("stream_options", *SAMPLING_PARAMS, "seed")  # dropped (once) if the server answers 400
 PROBE_PROMPT = "Reply with the single word: ok"
+OFFICIAL_SUITE = "dotnetbench-official"
+UNSCORED_EVALUATION = ("infra_error", "perf_invalid")  # the answer exists, its evaluation gave no score
+PROMPT_ROOM = 4000  # tokens the context needs besides the answer budget
 
 
 class LlmError(Exception):
@@ -349,6 +353,25 @@ def call_model(ctx: dict, prompt: str, attempt: int) -> tuple[dict, list[str]]:
     return stream_chat(ctx["endpoint"], body, ctx["stream_cfg"], ctx["api_key"]), dropped
 
 
+def evaluate_answer(task: Path, cfg: dict, adir: Path, base: dict, meta: dict) -> dict:
+    """Build, test and profile the answer saved in <adir>/candidate and record the result."""
+    with run_task.full_task(task) as full:
+        res = run_task.with_ratios(run_task.evaluate(full, cfg, adir / "candidate"), full)
+    res.update({**base, "llm": meta})
+    (adir / "result.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
+    return res
+
+
+def evaluate_again(task: Path, cfg: dict, out: Path, n: int) -> dict | None:
+    """An answer whose evaluation gave no score (infra_error, perf_invalid) is evaluated again as it is: the model is
+    not asked again, so no answer is ever thrown away. None if this attempt has no such saved answer."""
+    adir = out / task.name / f"attempt{n}"
+    old = saved_result(out, task, n)
+    if not old or old.get("overall_status") not in UNSCORED_EVALUATION or not (adir / "candidate").is_dir():
+        return None
+    return evaluate_answer(task, cfg, adir, {"task": task.name, "attempt": n}, old.get("llm") or {})
+
+
 def run_attempt(task: Path, cfg: dict, ctx: dict, out: Path, n: int) -> dict:
     adir = out / task.name / f"attempt{n}"
     adir.mkdir(parents=True, exist_ok=True)
@@ -379,20 +402,17 @@ def run_attempt(task: Path, cfg: dict, ctx: dict, out: Path, n: int) -> dict:
                   if llm["finish_reason"] == "length" else "empty response")
     if reason:
         res = {**base, "overall_status": "fail", "scorable": True, "status": "fail", "reason": reason, "llm": meta}
-    else:
-        files = extract_code(llm["text"], cfg)
-        cand = adir / "candidate"
-        for rel, code in files.items():
-            (cand / rel).parent.mkdir(parents=True, exist_ok=True)
-            (cand / rel).write_text(code, encoding="utf-8")
-        with run_task.full_task(task) as full:
-            res = run_task.with_ratios(run_task.evaluate(full, cfg, cand), full)
-        res.update({**base, "llm": meta})
-    (adir / "result.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
-    return res
+        (adir / "result.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
+        return res
+    files = extract_code(llm["text"], cfg)
+    cand = adir / "candidate"
+    for rel, code in files.items():
+        (cand / rel).parent.mkdir(parents=True, exist_ok=True)
+        (cand / rel).write_text(code, encoding="utf-8")
+    return evaluate_answer(task, cfg, adir, base, meta)
 
 
-def load_done(out: Path, task: Path, n: int) -> dict | None:
+def saved_result(out: Path, task: Path, n: int) -> dict | None:
     f = out / task.name / f"attempt{n}" / "result.json"
     if not f.exists():
         return None
@@ -400,7 +420,51 @@ def load_done(out: Path, task: Path, n: int) -> dict | None:
         res = json.loads(f.read_text(encoding="utf-8"))
     except ValueError:
         return None
-    return None if res.get("overall_status") == "llm_error" else res
+    return res if isinstance(res, dict) else None
+
+
+def load_done(out: Path, task: Path, n: int) -> dict | None:
+    """The saved result of an attempt that has a score: it is kept when a run is resumed."""
+    res = saved_result(out, task, n)
+    if not res or res.get("overall_status") in ("llm_error", *UNSCORED_EVALUATION):
+        return None
+    return res
+
+
+# ---------------------------------------------------------------- publication
+def publish_blockers(cfg: dict) -> list[str]:
+    """What in the settings of a run of the official tasks keeps it off the leaderboard (the rules of publish.py that
+    are known before the first attempt)."""
+    found = []
+    if cfg.get("standard") is not True:
+        found.append("it is not a standard run (--attempts, --max-tokens, a timeout or --profiles was used)")
+    if (cfg.get("benchmark") or {}).get("dirty") is not False:
+        found.append("the clone has modified or untracked files (see `git status`), had them at an earlier start, "
+                     "or is not a git clone")
+    if (cfg.get("suite") or {}).get("dirty") is not False:
+        found.append("the task pack was modified, or its git state is unknown")
+    return found
+
+
+def out_warning(out: Path) -> str | None:
+    """A results folder inside the clone that git does not ignore counts as a local change from the first resume."""
+    try:
+        parts = out.resolve().relative_to(REPO.resolve()).parts
+    except ValueError:
+        return None
+    if parts and parts[0] in ("results", ".local"):
+        return None
+    return ("--out is inside the clone but not under results/: after a resume the run counts as made with local "
+            "changes. Use --out results/<name>.")
+
+
+def context_warning(server_model: dict | None, max_tokens: int) -> str | None:
+    """LM Studio only: the loaded context must hold the prompt and the whole answer budget."""
+    loaded = (server_model or {}).get("loaded_context_length")
+    if isinstance(loaded, int) and loaded < max_tokens + PROMPT_ROOM:
+        return (f"the model is loaded with a context of {loaded} tokens, too small for the prompt plus an answer of "
+                f"{max_tokens}: load it with at least {max_tokens + PROMPT_ROOM}")
+    return None
 
 
 # ---------------------------------------------------------------- metrics
@@ -591,6 +655,14 @@ def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
               f"measure it on this one: python runner/run_task.py validate <path to {pack.path.name}> --update-perf")
     print(f"model {args.model} {args.label}  profile {name} v{prof['version']}  sampling: {params or 'server defaults'}  "
           f"attempts {attempts}  max_tokens {max_tokens}  standard={run_config['standard']}")
+    official = (suite or {}).get("name") == OFFICIAL_SUITE
+    partial = official and len({t.name for t in selected}) < suite["task_count"]
+    blockers = publish_blockers(run_config) if official else []
+    for text in (context_warning(run_config["server_model"], max_tokens), out_warning(out) if official else None):
+        if text:
+            print(f"warning: {text}")
+    if blockers:
+        print("warning: this run cannot be published on the leaderboard:\n  " + "\n  ".join(blockers))
     results: list[dict] = []
     for task in selected:
         tcfg = json.loads((task / "task.json").read_text(encoding="utf-8"))
@@ -599,8 +671,12 @@ def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
             if res is not None:
                 print(line(res) + "   (resumed)", flush=True)
             else:
-                res = run_attempt(task, tcfg, ctx, out, n)
-                print(line(res), flush=True)
+                res = evaluate_again(task, tcfg, out, n)
+                if res is not None:
+                    print(line(res) + "   (same answer, evaluated again)", flush=True)
+                else:
+                    res = run_attempt(task, tcfg, ctx, out, n)
+                    print(line(res), flush=True)
             results.append(res)
             (out / "summary.json").write_text(json.dumps(
                 {"run_config": run_config, "metrics": summarize(results), "results": results}, indent=2),
@@ -609,8 +685,18 @@ def run_benchmark(args: argparse.Namespace, tasks_dir: Path) -> int:
     k = f"  pass@{attempts} {m['pass_at_k']}" if attempts > 1 else ""
     print(f"\n{args.model}: pass@1 {m['pass_at_1']}{k}  mean test score {m['test_score']}  "
           f"({m['not_scorable_attempts']} attempts not scorable: llm_error/infra). Results in {out}")
-    if run_config["standard"] and (suite or {}).get("name") == "dotnetbench-official" and not args.tasks:
-        print(f'To share these results on the community leaderboard: python runner/publish.py "{out}"')
+    unscored = [f"{r['task']} #{r['attempt']}" for r in results if not r.get("scorable")]
+    if unscored:
+        print(f"No score yet for: {', '.join(unscored)}.\nFix the cause (see the messages above), then run the same "
+              f'command again with --out "{out}": only these attempts are repeated.')
+    if official:
+        if blockers:
+            print("This run cannot be published on the leaderboard (see the warning at the start).")
+        elif partial:
+            print("To publish, the run needs every task: run again with the same --out and without --tasks.")
+        elif not unscored:
+            hint = "" if run_config["hardware"] else ' --hardware "CPU, RAM, GPU"'
+            print(f'To share these results on the community leaderboard: python runner/publish.py "{out}"{hint}')
     return 0
 
 
