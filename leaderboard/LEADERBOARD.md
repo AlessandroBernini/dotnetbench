@@ -6,10 +6,11 @@
 - Compare rows of the same table only: another task set version or rules version is a different benchmark.
 - Samples are small (a few attempts per task) and a server does not repeat itself exactly: a difference of one or two attempts is not significant.
 - Speed depends on the machine. Performance ratios compare the model's program with the reference solution (1.00 = same, higher = slower or more memory) and are measured only on passing attempts.
+- No cheating: a result of a model that was shown the tests or the reference solutions of the tasks is not valid.
 
 ## Official: dotnetbench-official v1, rules v2
 
-Run and checked by the maintainer. The official tasks are published scrambled: that keeps them away from crawlers and casual reading, but anyone who wants to can read them.
+Run and checked by the maintainer.
 
 ### Ranking
 

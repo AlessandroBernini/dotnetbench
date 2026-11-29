@@ -148,9 +148,9 @@ INTRO = (
     "attempts is not significant.",
     "Speed depends on the machine. Performance ratios compare the model's program with the reference solution "
     "(1.00 = same, higher = slower or more memory) and are measured only on passing attempts.",
+    "No cheating: a result of a model that was shown the tests or the reference solutions of the tasks is not valid.",
 )
-TRACK_NOTES = {"official": "Run and checked by the maintainer. The official tasks are published scrambled: that keeps "
-                           "them away from crawlers and casual reading, but anyone who wants to can read them.",
+TRACK_NOTES = {"official": "Run and checked by the maintainer.",
                "community": "Declared by whoever ran them: NOT verified."}
 
 
