@@ -4,7 +4,8 @@ Benchmark of mid-size .NET tasks (LINQ, strings, async, dependency injection, EF
 streaming) for comparing language models, especially LOCAL ones on consumer GPUs. Answers are verified by
 `dotnet test` suites the model never sees and, for some tasks, profiled for time and memory.
 
-Status: prototype. **Results: [leaderboard](leaderboard/LEADERBOARD.md).**
+Status: prototype. **Results: [online leaderboard](https://alessandrobernini.github.io/dotnetbench/)** (also as a
+[Markdown table](leaderboard/LEADERBOARD.md)).
 
 > [!WARNING]
 > **The runner compiles and runs code written by a language model on your machine, with no isolation**: no container,
